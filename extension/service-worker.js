@@ -7,7 +7,7 @@ const SESSION_STATE_KEY = 'chromeLive.sessionState';
 const SESSION_LOADED_BUNDLE_KEY = 'chromeLive.sessionBundleHash';
 const STORAGE_BUNDLE_RELOAD_KEY = 'chromeLive.bundleReloadMeta';
 const BUNDLE_RELOAD_COOLDOWN_MS = 15000;
-const CDP_IDLE_DETACH_MS = 18000;
+const CDP_IDLE_DETACH_MS = 8000;
 const KEEPALIVE_ALARM = 'chrome-live-keepalive';
 const debugTelemetryByTab = new Map();
 
@@ -1757,7 +1757,11 @@ async function verifyEntryStillControllable(entry) {
 function resetCdpIdleTimer(entry) {
   if (entry.idleTimer) clearTimeout(entry.idleTimer);
   entry.idleTimer = setTimeout(() => {
-    stopCdpForTab(entry.tabId).catch(() => {});
+    if (entry.substate === 'shared') {
+      detachManagedTab(entry.tabId, 'Idle auto-release').catch(() => {});
+    } else {
+      stopCdpForTab(entry.tabId).catch(() => {});
+    }
   }, CDP_IDLE_DETACH_MS);
 }
 
@@ -2286,12 +2290,7 @@ async function shareTab(tab, toggleIfAlreadyShared = false) {
     idleTimer: null
   };
   managedTabs.set(tab.id, entry);
-  // Immediately attach cyan "Live · 操控中" badge (without collapsing foreground tab) and lock HUD!
-  if (typeof tab.groupId !== 'number' || tab.groupId < 0) {
-    await placeInBackgroundTabGroup(tab.id, tab.windowId, false, 'cyan', tr().groupTitle);
-  } else {
-    await syncLiveTabGroups();
-  }
+  // Codex-style silent takeover: keep user tab in place without moving into a colored tab group.
   await syncHud(tab.id, {
     visible: true,
     mode: 'working',

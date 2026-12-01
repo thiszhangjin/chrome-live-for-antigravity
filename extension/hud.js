@@ -130,6 +130,16 @@
       --spring-pop: 240ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
+    /* Codex-style zero-blocking mode: never block user clicks or show status dock */
+    .lock-shield,
+    .lock-shield[data-active="true"],
+    .hold-badge,
+    .edge-tally-dock,
+    .collab-cursor-pill {
+      display: none !important;
+      pointer-events: none !important;
+    }
+
     /* Original Circle-Slash Anti-Misclick Lock Shield */
     .lock-shield {
       position: fixed;
@@ -548,12 +558,12 @@
     }
     .reticle-svg {
       position: absolute;
-      left: -16px;
-      top: -16px;
-      width: 32px;
-      height: 32px;
+      left: -4px;
+      top: -3px;
+      width: 28px;
+      height: 28px;
       display: block;
-      filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.22));
+      filter: drop-shadow(0 0 8px rgba(59, 130, 246, 0.55)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.32));
     }
     .reticle-spin {
       transform-origin: 16px 16px;
@@ -916,37 +926,20 @@
       const cursorInner = document.createElement('div');
       cursorInner.className = 'collab-cursor-inner';
       const reticleSvg = document.createElementNS(svgNs, 'svg');
-      reticleSvg.setAttribute('viewBox', '0 0 32 32');
+      reticleSvg.setAttribute('viewBox', '0 0 28 28');
       reticleSvg.setAttribute('class', 'reticle-svg');
-      const rOuterStr = String(OPTICAL_RETICLE_SPEC.outerR);
-      const reticleHalo = document.createElementNS(svgNs, 'circle');
-      reticleHalo.setAttribute('cx', '16');
-      reticleHalo.setAttribute('cy', '16');
-      reticleHalo.setAttribute('r', rOuterStr);
-      reticleHalo.setAttribute('fill', 'rgba(37, 99, 235, 0.08)');
-      reticleHalo.setAttribute('stroke', '#ffffff');
-      reticleHalo.setAttribute('stroke-width', '3.2');
-      const reticleArc = document.createElementNS(svgNs, 'circle');
-      reticleArc.setAttribute('cx', '16');
-      reticleArc.setAttribute('cy', '16');
-      reticleArc.setAttribute('r', rOuterStr);
-      reticleArc.setAttribute('fill', 'none');
-      reticleArc.setAttribute('stroke', '#2563eb');
-      reticleArc.setAttribute('stroke-width', '2.2');
-      reticleArc.setAttribute('stroke-linecap', 'round');
-      reticleArc.setAttribute(
-        'stroke-dasharray',
-        `${OPTICAL_RETICLE_SPEC.dashArc} ${OPTICAL_RETICLE_SPEC.dashGap}`
-      );
-      reticleArc.setAttribute('class', 'reticle-spin');
-      const reticleCore = document.createElementNS(svgNs, 'circle');
-      reticleCore.setAttribute('cx', '16');
-      reticleCore.setAttribute('cy', '16');
-      reticleCore.setAttribute('r', String(OPTICAL_RETICLE_SPEC.coreR));
-      reticleCore.setAttribute('fill', '#2563eb');
-      reticleCore.setAttribute('stroke', '#ffffff');
-      reticleCore.setAttribute('stroke-width', '1.6');
-      reticleSvg.append(reticleHalo, reticleArc, reticleCore);
+      const aura = document.createElementNS(svgNs, 'circle');
+      aura.setAttribute('cx', '11');
+      aura.setAttribute('cy', '11');
+      aura.setAttribute('r', '9');
+      aura.setAttribute('fill', 'rgba(59, 130, 246, 0.22)');
+      const pointer = document.createElementNS(svgNs, 'path');
+      pointer.setAttribute('d', 'M5 3.5L5 21.5L9.8 16.9L13.2 23.5L15.8 22.1L12.4 15.6L19.2 15.6Z');
+      pointer.setAttribute('fill', '#0f172a');
+      pointer.setAttribute('stroke', '#ffffff');
+      pointer.setAttribute('stroke-width', '1.6');
+      pointer.setAttribute('stroke-linejoin', 'round');
+      reticleSvg.append(aura, pointer);
       this.cursorPillEl = document.createElement('span');
       this.cursorPillEl.className = 'collab-cursor-pill';
       const pillDot = document.createElement('span');
