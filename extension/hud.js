@@ -205,8 +205,9 @@
       color: #1d4ed8;
     }
 
-    /* Scheme B: 3.5px Dual-Beam Symmetric 360-Degree Full-Perimeter Orbit */
+    /* Minimalist Codex-style: hide heavy full-page perimeter border */
     .perimeter-orbit {
+      display: none !important;
       position: fixed;
       inset: 0;
       width: 100%;
@@ -250,38 +251,42 @@
       animation: cliveLockRingSpin ${ORBIT_DURATION_CSS} linear infinite;
     }
 
-    /* 54px Left-Edge Tally Dock Above Screencast Chip (bottom: 84px) */
+    /* Ultra-lightweight 32px Codex-Style Frosted Agent Avatar Pill */
     .edge-tally-dock {
       position: fixed;
-      left: 0;
-      bottom: 84px;
-      height: 54px;
-      max-width: calc(100vw - 20px);
+      left: 10px;
+      bottom: 14px;
+      height: 32px;
+      max-width: calc(100vw - 24px);
       display: inline-flex;
       align-items: stretch;
-      background: #ffffff;
-      color: #18181b;
-      border: 1px solid #cbd5e1;
-      border-left: none;
-      border-radius: 0 12px 12px 0;
-      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
-      font-size: 15px;
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #334155;
+      border: 1px solid rgba(15, 23, 42, 0.10);
+      border-radius: 16px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+      font-size: 12px;
       line-height: 1;
       pointer-events: auto;
       user-select: none;
       overflow: hidden;
+      opacity: 0.72;
       scale: 1;
       transition:
         scale var(--spring-pop),
         opacity 180ms ease,
         box-shadow 220ms ease;
     }
+    .edge-tally-dock:hover {
+      opacity: 1;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+    }
     .edge-tally-dock[data-side="right"] {
       left: auto;
-      right: 0;
-      border-left: 1px solid #cbd5e1;
-      border-right: none;
-      border-radius: 12px 0 0 12px;
+      right: 10px;
+      border-radius: 16px;
       flex-direction: row-reverse;
     }
     .edge-tally-dock[data-hidden="true"] {
@@ -290,11 +295,10 @@
       pointer-events: none;
     }
     .edge-tally-dock[data-pressing="true"] {
-      scale: 0.985;
-      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.22);
+      scale: 0.96;
     }
 
-    /* Always-Visible Solid Tally Head: Precision 28px Circle-Padlock + Bold LIVE / HOLD */
+    /* Compact 32x32 Avatar Button (text hidden when collapsed for zero visual noise) */
     .tally-head-cell {
       display: inline-flex;
       align-items: stretch;
@@ -306,37 +310,38 @@
       border: none;
       margin: 0;
       height: 100%;
-      padding: 0 20px 0 16px;
-      background: #2563eb;
-      color: #ffffff;
-      font: 700 16px/1 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-      letter-spacing: 0.05em;
-      font-variant-numeric: tabular-nums;
+      padding: 0 8px;
+      background: transparent;
+      color: #1e293b;
+      font: 500 12px/1 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
-      transition: background-color 160ms ease, filter 160ms ease;
+      gap: 5px;
+      transition: background-color 160ms ease, color 160ms ease;
+    }
+    .tally-mode-btn span {
+      display: none;
+    }
+    .edge-tally-dock[data-collapsed="false"] .tally-mode-btn span {
+      display: inline;
     }
     .tally-mode-btn:hover {
-      filter: brightness(1.06);
-    }
-    .tally-mode-btn:active {
-      filter: brightness(0.95);
+      background: rgba(15, 23, 42, 0.05);
     }
     .tally-mode-btn[data-mode="shared"] {
-      background: #059669;
+      color: #059669;
     }
     .tally-mode-btn[data-mode="paused"] {
-      background: #d97706;
+      color: #d97706;
     }
     .tally-mode-btn[data-mode="confirm"] {
-      background: #dc2626;
+      color: #dc2626;
     }
     .tally-lock-svg {
-      width: 28px;
-      height: 28px;
+      width: 18px;
+      height: 18px;
       display: block;
       flex-shrink: 0;
     }
@@ -468,9 +473,9 @@
         color 150ms ease;
     }
     .edge-tally-dock[data-collapsed="true"] .peek-ear {
-      width: 30px;
-      opacity: 1;
-      pointer-events: auto;
+      width: 0;
+      opacity: 0;
+      pointer-events: none;
     }
     .peek-ear:hover {
       background: #f4f4f5;
@@ -605,60 +610,56 @@
   `;
 
   function buildLockIconNodes(svgNs, isOpen, isSpinning) {
-    // Precision 24x24 Circle-Padlock with synced 360-degree rotating outer arc when actively working
+    // Minimalist Codex-inspired 24x24 Person/Agent Avatar with subtle rotating outer ring when active
     const frag = document.createDocumentFragment();
 
     const baseRing = document.createElementNS(svgNs, 'circle');
     baseRing.setAttribute('cx', '12');
     baseRing.setAttribute('cy', '12');
-    baseRing.setAttribute('r', '10.2');
-    baseRing.setAttribute('fill', 'rgba(255, 255, 255, 0.14)');
-    baseRing.setAttribute('stroke', isSpinning ? 'rgba(255, 255, 255, 0.34)' : 'currentColor');
-    baseRing.setAttribute('stroke-width', '1.9');
+    baseRing.setAttribute('r', '10.4');
+    baseRing.setAttribute('fill', 'rgba(255, 255, 255, 0.12)');
+    baseRing.setAttribute('stroke', isSpinning ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.72)');
+    baseRing.setAttribute('stroke-width', '1.6');
     baseRing.setAttribute('data-base-ring', 'true');
 
     const spinArc = document.createElementNS(svgNs, 'circle');
     spinArc.setAttribute('cx', '12');
     spinArc.setAttribute('cy', '12');
-    spinArc.setAttribute('r', '10.2');
+    spinArc.setAttribute('r', '10.4');
     spinArc.setAttribute('fill', 'none');
-    spinArc.setAttribute('stroke', 'currentColor');
-    spinArc.setAttribute('stroke-width', '2.15');
+    spinArc.setAttribute('stroke', isOpen ? '#fbbf24' : '#38bdf8');
+    spinArc.setAttribute('stroke-width', '2.0');
     spinArc.setAttribute('stroke-linecap', 'round');
-    spinArc.setAttribute('stroke-dasharray', isSpinning ? '28 36' : '0 66');
+    spinArc.setAttribute('stroke-dasharray', isSpinning ? '24 42' : '0 66');
     if (isSpinning) {
       spinArc.setAttribute('class', 'lock-ring-spin');
     }
     spinArc.setAttribute('data-spin-arc', 'true');
 
-    const shackle = document.createElementNS(svgNs, 'path');
-    shackle.setAttribute(
-      'd',
-      isOpen
-        ? 'M9.3 10.8V8.3a2.7 2.7 0 0 1 5.0-1.4'
-        : 'M9.3 10.8V8.5a2.7 2.7 0 0 1 5.4 0v2.3'
-    );
-    shackle.setAttribute('fill', 'none');
-    shackle.setAttribute('stroke', 'currentColor');
-    shackle.setAttribute('stroke-width', '2.0');
-    shackle.setAttribute('stroke-linecap', 'round');
+    // Minimalist person head
+    const head = document.createElementNS(svgNs, 'circle');
+    head.setAttribute('cx', '12');
+    head.setAttribute('cy', '9.2');
+    head.setAttribute('r', '2.85');
+    head.setAttribute('fill', 'currentColor');
 
-    const bodyRect = document.createElementNS(svgNs, 'rect');
-    bodyRect.setAttribute('x', '7.5');
-    bodyRect.setAttribute('y', '10.6');
-    bodyRect.setAttribute('width', '9');
-    bodyRect.setAttribute('height', '6.8');
-    bodyRect.setAttribute('rx', '1.6');
-    bodyRect.setAttribute('fill', 'currentColor');
+    // Minimalist person shoulders
+    const shoulders = document.createElementNS(svgNs, 'path');
+    shoulders.setAttribute('d', 'M7.2 17.6c.55-2.65 2.45-4.15 4.8-4.15s4.25 1.5 4.8 4.15');
+    shoulders.setAttribute('fill', 'none');
+    shoulders.setAttribute('stroke', 'currentColor');
+    shoulders.setAttribute('stroke-width', '2.0');
+    shoulders.setAttribute('stroke-linecap', 'round');
 
-    const keyhole = document.createElementNS(svgNs, 'circle');
-    keyhole.setAttribute('cx', '12');
-    keyhole.setAttribute('cy', '14');
-    keyhole.setAttribute('r', '1.15');
-    keyhole.setAttribute('fill', isOpen ? '#d97706' : '#2563eb');
-    keyhole.setAttribute('data-keyhole', 'true');
+    // Tiny status dot (keeps data-keyhole contract intact)
+    const statusDot = document.createElementNS(svgNs, 'circle');
+    statusDot.setAttribute('cx', '17.6');
+    statusDot.setAttribute('cy', '6.4');
+    statusDot.setAttribute('r', '1.8');
+    statusDot.setAttribute('fill', isOpen ? '#fbbf24' : '#34d399');
+    statusDot.setAttribute('data-keyhole', 'true');
 
-    frag.append(baseRing, spinArc, shackle, bodyRect, keyhole);
+    frag.append(baseRing, spinArc, head, shoulders, statusDot);
     return frag;
   }
 

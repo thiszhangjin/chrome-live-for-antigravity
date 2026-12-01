@@ -16,7 +16,8 @@ description: >-
 
 Operate the user's local signed-in Google Chrome through `chrome-live` (`127.0.0.1:__CHROME_LIVE_PORT__`):
 
-- **Shared Signed-In Tabs (`substate == "shared"`):** When the user shares an authenticated tab (`Alt+Shift+L`), inspect `tabs` via `chrome_live_status` / `health` first, pass `tabId` (`--tab <tabId>`) on subsequent calls, and **never close the user's shared tab**.
+- **Shared Signed-In Tabs (`substate == "shared"`):** Use `chrome_live_tabs` (`claimUrlContains` / `claimTabId`) to list and claim any already-open signed-in tab directly, or inspect tabs shared via `Alt+Shift+L`. Always pass `tabId` on subsequent calls and **never close the user's shared tab**.
+- **Full CDP Debugging (`network`, `console`, `performance`, `eval`):** Use `chrome_live_network` (supports `reload: true`, `filter`, and `action: "get"` with `requestId` for full response bodies), `chrome_live_console`, `chrome_live_performance`, and `chrome_live_eval` directly on signed-in Chrome tabs without `chrome://inspect/#remote-debugging`.
 - **Background Tab Groups (`open`):** Open external pages quietly inside the collapsed `Live · Active` tab group without stealing foreground window focus, and always call `chrome_live_done` (`done "<summary>"`) at the end so temporary worker tabs and CDP debuggers are cleaned up.
 - **Concurrent Extraction (`extract`):** Fetch clean article text and high-resolution image URLs from up to 8 URLs at once in self-cleaning background worker tabs.
 

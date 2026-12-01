@@ -9,6 +9,141 @@ const STORAGE_BUNDLE_RELOAD_KEY = 'chromeLive.bundleReloadMeta';
 const BUNDLE_RELOAD_COOLDOWN_MS = 15000;
 const CDP_IDLE_DETACH_MS = 18000;
 const KEEPALIVE_ALARM = 'chrome-live-keepalive';
+const debugTelemetryByTab = new Map();
+
+function getTabDebugStore(tabId) {
+  let store = debugTelemetryByTab.get(tabId);
+  if (!store) {
+    store = {
+      network: [],
+      networkById: new Map(),
+      console: [],
+      nextConsoleId: 1
+    };
+    debugTelemetryByTab.set(tabId, store);
+  }
+  return store;
+}
+
+function recordNetworkEvent(tabId, eventMethod, params) {
+  if (!params || !params.requestId) return;
+  const store = getTabDebugStore(tabId);
+  const reqId = String(params.requestId);
+  if (eventMethod === 'Network.requestWillBeSent') {
+    const req = params.request || {};
+    const rec = {
+      requestId: reqId,
+      method: String(req.method || 'GET').toUpperCase(),
+      url: String(req.url || ''),
+      resourceType: String(params.type || 'Other'),
+      startTime: typeof params.timestamp === 'number' ? params.timestamp : Date.now() / 1000,
+      wallTime: typeof params.wallTime === 'number' ? Math.round(params.wallTime * 1000) : Date.now(),
+      status: null,
+      statusText: '',
+      mimeType: '',
+      durationMs: null,
+      encodedDataLength: null,
+      failed: false,
+      errorText: '',
+      requestHeaders: req.headers && typeof req.headers === 'object' ? req.headers : {},
+      postDataPreview: typeof req.postData === 'string' ? req.postData.slice(0, 2000) : null,
+      responseHeaders: null,
+      source: 'cdp'
+    };
+    if (!store.networkById.has(reqId)) {
+      store.network.push(rec);
+      if (store.network.length > 250) {
+        const evicted = store.network.shift();
+        if (evicted) store.networkById.delete(evicted.requestId);
+      }
+    }
+    store.networkById.set(reqId, rec);
+    return;
+  }
+  const existing = store.networkById.get(reqId);
+  if (!existing) return;
+  if (eventMethod === 'Network.responseReceived') {
+    const resp = params.response || {};
+    existing.status = typeof resp.status === 'number' ? resp.status : existing.status;
+    existing.statusText = String(resp.statusText || '');
+    existing.mimeType = String(resp.mimeType || '');
+    existing.resourceType = String(params.type || existing.resourceType || 'Other');
+    if (resp.headers && typeof resp.headers === 'object') {
+      existing.responseHeaders = resp.headers;
+    }
+    if (typeof params.timestamp === 'number' && typeof existing.startTime === 'number') {
+      existing.durationMs = Math.max(0, Math.round((params.timestamp - existing.startTime) * 1000));
+    }
+  } else if (eventMethod === 'Network.loadingFinished') {
+    existing.encodedDataLength = typeof params.encodedDataLength === 'number' ? params.encodedDataLength : existing.encodedDataLength;
+    if (typeof params.timestamp === 'number' && typeof existing.startTime === 'number') {
+      existing.durationMs = Math.max(0, Math.round((params.timestamp - existing.startTime) * 1000));
+    }
+  } else if (eventMethod === 'Network.loadingFailed') {
+    existing.failed = true;
+    existing.errorText = String(params.errorText || (params.canceled ? 'Canceled' : 'Failed'));
+    if (typeof params.timestamp === 'number' && typeof existing.startTime === 'number') {
+      existing.durationMs = Math.max(0, Math.round((params.timestamp - existing.startTime) * 1000));
+    }
+  }
+}
+
+function recordConsoleEvent(tabId, eventMethod, params) {
+  if (!params) return;
+  const store = getTabDebugStore(tabId);
+  let entry = null;
+  if (eventMethod === 'Runtime.consoleAPICalled') {
+    const args = Array.isArray(params.args) ? params.args : [];
+    const text = args
+      .map((a) => {
+        if (!a || typeof a !== 'object') return '';
+        if (a.value !== undefined) return typeof a.value === 'string' ? a.value : JSON.stringify(a.value);
+        if (a.description) return String(a.description);
+        return String(a.type || '');
+      })
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 2000);
+    const frame = params.stackTrace?.callFrames?.[0];
+    entry = {
+      id: store.nextConsoleId++,
+      level: String(params.type || 'log'),
+      text: redactUrlsInTextLocal(text),
+      url: frame?.url ? redactAuditUrl(frame.url) : '',
+      lineNumber: typeof frame?.lineNumber === 'number' ? frame.lineNumber + 1 : null,
+      ts: Date.now()
+    };
+  } else if (eventMethod === 'Runtime.exceptionThrown') {
+    const ex = params.exceptionDetails || {};
+    const msg = ex.exception?.description || ex.text || 'Uncaught exception';
+    entry = {
+      id: store.nextConsoleId++,
+      level: 'exception',
+      text: redactUrlsInTextLocal(String(msg).slice(0, 2000)),
+      url: ex.url ? redactAuditUrl(ex.url) : '',
+      lineNumber: typeof ex.lineNumber === 'number' ? ex.lineNumber + 1 : null,
+      ts: Date.now()
+    };
+  }
+  if (entry) {
+    store.console.push(entry);
+    if (store.console.length > 150) store.console.shift();
+  }
+}
+
+function sanitizeHeadersForDebug(headers) {
+  if (!headers || typeof headers !== 'object') return {};
+  const out = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (lower === 'authorization' || lower === 'cookie' || lower === 'set-cookie' || lower.includes('token') || lower.includes('secret')) {
+      out[k] = '[REDACTED]';
+    } else {
+      out[k] = String(v).slice(0, 400);
+    }
+  }
+  return out;
+}
 
 const SW_I18N = {
   zh: {
@@ -1643,6 +1778,13 @@ async function ensureCdpForTab(tabId, entry) {
   }
   entry.attachedCdp = true;
   await chrome.debugger.sendCommand({ tabId }, 'Page.enable').catch(() => {});
+  await chrome.debugger
+    .sendCommand({ tabId }, 'Network.enable', {
+      maxResourceBufferSize: 4 * 1024 * 1024,
+      maxTotalBufferSize: 16 * 1024 * 1024
+    })
+    .catch(() => {});
+  await chrome.debugger.sendCommand({ tabId }, 'Runtime.enable').catch(() => {});
   if (!isEntryLiveForCdp(tabId, entry)) {
     await stopCdpForTab(tabId, entry);
     throw new Error('Tab automation was paused or released before screencast start');
@@ -3563,6 +3705,57 @@ async function executeBridgeRpc(method, params, rpcMeta = {}) {
       stepResults,
       finalSnapshot
     };
+  }
+
+  if (method === 'tabs_list') {
+    const allTabs = await chrome.tabs.query({});
+    const urlFilter = String(params.urlContains || '').trim().toLowerCase();
+    const claimTabId = typeof params.claimTabId === 'number' ? params.claimTabId : null;
+    const claimUrlContains = String(params.claimUrlContains || '').trim().toLowerCase();
+    let claimed = null;
+    if (claimTabId !== null || claimUrlContains) {
+      const target = allTabs.find((t) => {
+        if (claimTabId !== null) return t.id === claimTabId;
+        const hay = `${t.url || ''} ${t.title || ''}`.toLowerCase();
+        return hay.includes(claimUrlContains);
+      });
+      if (!target) {
+        throw new Error(`No matching open tab found for ${claimTabId !== null ? `tabId=${claimTabId}` : `urlContains="${params.claimUrlContains}"`}`);
+      }
+      if (!managedTabs.has(target.id)) {
+        await shareTab(target, false);
+      }
+      const entry = managedTabs.get(target.id);
+      if (!entry) {
+        throw new Error(`Tab ${target.id} could not be claimed (blocked by URL safety guardrail)`);
+      }
+      await ensureCdpForTab(target.id, entry);
+      claimed = {
+        tabId: target.id,
+        title: target.title || '',
+        url: target.url || '',
+        substate: entry.substate
+      };
+    }
+    const items = allTabs
+      .filter((t) => {
+        if (!t || typeof t.id !== 'number') return false;
+        if (!urlFilter) return true;
+        return `${t.url || ''} ${t.title || ''}`.toLowerCase().includes(urlFilter);
+      })
+      .map((t) => {
+        const m = managedTabs.get(t.id);
+        return {
+          tabId: t.id,
+          windowId: t.windowId,
+          active: Boolean(t.active),
+          title: String(t.title || '').slice(0, 160),
+          url: String(t.url || ''),
+          managed: Boolean(m),
+          substate: m ? m.substate : null
+        };
+      });
+    return { tabs: items, count: items.length, claimed };
   }
 
   if (method === 'open') {
@@ -6926,6 +7119,239 @@ async function executeBridgeRpc(method, params, rpcMeta = {}) {
     return { tabId: entry.tabId, waitedMs: waitMs };
   }
 
+  if (method === 'network') {
+    let entry = null;
+    if (params.urlContains && typeof params.tabId !== 'number') {
+      const allTabs = await chrome.tabs.query({});
+      const needle = String(params.urlContains).trim().toLowerCase();
+      const target = allTabs.find((t) => `${t.url || ''} ${t.title || ''}`.toLowerCase().includes(needle));
+      if (target) {
+        if (!managedTabs.has(target.id)) await shareTab(target, false);
+        entry = managedTabs.get(target.id) || null;
+      }
+    }
+    if (!entry) entry = await resolveTargetEntry(params.tabId);
+    await assertTabReadyForAction(entry, 'network');
+    await ensureCdpForTab(entry.tabId, entry);
+    const store = getTabDebugStore(entry.tabId);
+    const action = String(params.action || 'list').toLowerCase();
+
+    if (action === 'clear') {
+      store.network = [];
+      store.networkById.clear();
+      return { tabId: entry.tabId, cleared: true };
+    }
+
+    if (action === 'get') {
+      const reqId = String(params.requestId || '').trim();
+      if (!reqId) throw new Error('Missing requestId for network get');
+      const rec = store.networkById.get(reqId);
+      if (!rec) throw new Error(`Request ${reqId} not found in tab ${entry.tabId} buffer`);
+      let bodyText = null;
+      let base64Encoded = false;
+      let bodyError = null;
+      try {
+        const bodyRes = await chrome.debugger.sendCommand({ tabId: entry.tabId }, 'Network.getResponseBody', {
+          requestId: reqId
+        });
+        base64Encoded = Boolean(bodyRes?.base64Encoded);
+        const raw = String(bodyRes?.body || '');
+        bodyText = raw.length > 24000 ? `${raw.slice(0, 24000)}\n...[truncated ${raw.length - 24000} chars]` : raw;
+      } catch (e) {
+        bodyError = String(e?.message || e);
+      }
+      return {
+        tabId: entry.tabId,
+        request: {
+          ...rec,
+          requestHeaders: sanitizeHeadersForDebug(rec.requestHeaders),
+          responseHeaders: sanitizeHeadersForDebug(rec.responseHeaders)
+        },
+        responseBody: bodyText,
+        base64Encoded,
+        bodyError
+      };
+    }
+
+    if (params.reload === true) {
+      store.network = [];
+      store.networkById.clear();
+      await chrome.debugger.sendCommand({ tabId: entry.tabId }, 'Page.reload', {
+        ignoreCache: Boolean(params.ignoreCache)
+      });
+      await waitForTabComplete(entry.tabId, 12000);
+      const settleMs = Math.min(8000, Math.max(500, Number(params.waitMs) || 1800));
+      await new Promise((r) => setTimeout(r, settleMs));
+    }
+
+    const typesFilter = Array.isArray(params.resourceTypes) && params.resourceTypes.length > 0
+      ? new Set(params.resourceTypes.map((s) => String(s).toLowerCase()))
+      : null;
+    const filterText = String(params.filter || '').trim().toLowerCase();
+    const limit = Math.min(200, Math.max(1, Number(params.limit) || 60));
+
+    let list = store.network.map((r) => ({
+      requestId: r.requestId,
+      method: r.method,
+      url: r.url,
+      resourceType: r.resourceType,
+      status: r.status,
+      mimeType: r.mimeType,
+      durationMs: r.durationMs,
+      encodedDataLength: r.encodedDataLength,
+      failed: r.failed,
+      errorText: r.errorText || undefined,
+      source: 'cdp'
+    }));
+
+    if (params.includeHistory !== false) {
+      try {
+        const evalRes = await chrome.debugger.sendCommand({ tabId: entry.tabId }, 'Runtime.evaluate', {
+          expression: `JSON.stringify(performance.getEntriesByType('resource').filter(e => e.initiatorType === 'xmlhttprequest' || e.initiatorType === 'fetch').map(e => ({ url: e.name, initiatorType: e.initiatorType, status: e.responseStatus || null, durationMs: Math.round(e.duration), transferSize: e.transferSize || 0 })))`,
+          returnByValue: true
+        });
+        const hist = JSON.parse(evalRes?.result?.value || '[]');
+        const seenUrls = new Set(list.map((r) => r.url));
+        for (const h of hist) {
+          if (!h || !h.url || seenUrls.has(h.url)) continue;
+          list.push({
+            requestId: null,
+            method: 'XHR/FETCH',
+            url: h.url,
+            resourceType: h.initiatorType === 'fetch' ? 'Fetch' : 'XHR',
+            status: h.status,
+            mimeType: '',
+            durationMs: h.durationMs,
+            encodedDataLength: h.transferSize,
+            failed: false,
+            source: 'performance_history'
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (typesFilter && !typesFilter.has('all')) {
+      list = list.filter((r) => typesFilter.has(String(r.resourceType || '').toLowerCase()));
+    }
+    if (filterText) {
+      list = list.filter((r) => `${r.url} ${r.method} ${r.status || ''}`.toLowerCase().includes(filterText));
+    }
+    const totalMatched = list.length;
+    if (list.length > limit) list = list.slice(-limit);
+    return {
+      tabId: entry.tabId,
+      url: entry.url,
+      totalCapturedCdp: store.network.length,
+      totalMatched,
+      requests: list
+    };
+  }
+
+  if (method === 'console') {
+    const entry = await resolveTargetEntry(params.tabId);
+    await assertTabReadyForAction(entry, 'console');
+    await ensureCdpForTab(entry.tabId, entry);
+    const store = getTabDebugStore(entry.tabId);
+    const action = String(params.action || 'list').toLowerCase();
+    if (action === 'clear') {
+      store.console = [];
+      return { tabId: entry.tabId, cleared: true };
+    }
+    const levels = Array.isArray(params.levels) && params.levels.length > 0
+      ? new Set(params.levels.map((s) => String(s).toLowerCase()))
+      : null;
+    const contains = String(params.contains || '').trim().toLowerCase();
+    const limit = Math.min(150, Math.max(1, Number(params.limit) || 50));
+    let items = store.console.slice();
+    if (levels) items = items.filter((m) => levels.has(String(m.level).toLowerCase()));
+    if (contains) items = items.filter((m) => `${m.text} ${m.url}`.toLowerCase().includes(contains));
+    if (items.length > limit) items = items.slice(-limit);
+    return { tabId: entry.tabId, url: entry.url, count: items.length, messages: items };
+  }
+
+  if (method === 'performance') {
+    const entry = await resolveTargetEntry(params.tabId);
+    await assertTabReadyForAction(entry, 'performance');
+    await ensureCdpForTab(entry.tabId, entry);
+    await chrome.debugger.sendCommand({ tabId: entry.tabId }, 'Performance.enable').catch(() => {});
+    let cdpMetrics = {};
+    try {
+      const mRes = await chrome.debugger.sendCommand({ tabId: entry.tabId }, 'Performance.getMetrics');
+      for (const m of mRes?.metrics || []) {
+        if (['JSHeapUsedSize', 'JSHeapTotalSize', 'Nodes', 'Documents', 'LayoutCount', 'ScriptDuration', 'TaskDuration'].includes(m.name)) {
+          cdpMetrics[m.name] = Math.round(m.value * 1000) / 1000;
+        }
+      }
+    } catch (_) {}
+    const evalRes = await chrome.debugger.sendCommand({ tabId: entry.tabId }, 'Runtime.evaluate', {
+      expression: `(() => {
+        const nav = performance.getEntriesByType('navigation')[0];
+        const paints = performance.getEntriesByType('paint');
+        const res = performance.getEntriesByType('resource');
+        const slowest = res.slice().sort((a, b) => b.duration - a.duration).slice(0, 10).map(r => ({
+          url: r.name,
+          type: r.initiatorType,
+          durationMs: Math.round(r.duration),
+          transferSize: r.transferSize || 0,
+          status: r.responseStatus || null
+        }));
+        const paintMap = {};
+        for (const p of paints) paintMap[p.name] = Math.round(p.startTime);
+        return JSON.stringify({
+          navigation: nav ? {
+            type: nav.type,
+            ttfbMs: Math.round(nav.responseStart - nav.requestStart),
+            domInteractiveMs: Math.round(nav.domInteractive),
+            domContentLoadedMs: Math.round(nav.domContentLoadedEventEnd),
+            loadEventMs: Math.round(nav.loadEventEnd),
+            transferSize: nav.transferSize || 0
+          } : null,
+          paints: paintMap,
+          resourceCount: res.length,
+          slowestResources: slowest
+        });
+      })()`,
+      returnByValue: true
+    });
+    const perfData = JSON.parse(evalRes?.result?.value || '{}');
+    return {
+      tabId: entry.tabId,
+      url: entry.url,
+      cdpMetrics,
+      ...perfData
+    };
+  }
+
+  if (method === 'eval') {
+    const entry = await resolveTargetEntry(params.tabId);
+    await assertTabReadyForAction(entry, 'eval');
+    await ensureCdpForTab(entry.tabId, entry);
+    const expression = String(params.expression || '').trim();
+    if (!expression) throw new Error('Missing expression for eval');
+    const evalRes = await chrome.debugger.sendCommand({ tabId: entry.tabId }, 'Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true
+    });
+    if (evalRes?.exceptionDetails) {
+      return {
+        tabId: entry.tabId,
+        ok: false,
+        exception: evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || 'Evaluation failed'
+      };
+    }
+    let val = evalRes?.result?.value;
+    if (typeof val === 'string' && val.length > 20000) {
+      val = `${val.slice(0, 20000)}\n...[truncated]`;
+    }
+    return {
+      tabId: entry.tabId,
+      ok: true,
+      type: evalRes?.result?.type || typeof val,
+      value: val
+    };
+  }
+
   throw new Error(`Unsupported RPC method: ${method}`);
 }
 
@@ -6933,6 +7359,21 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   const tabId = source.tabId;
   if (!tabId || !managedTabs.has(tabId)) return;
   const entry = managedTabs.get(tabId);
+
+  if (
+    method === 'Network.requestWillBeSent' ||
+    method === 'Network.responseReceived' ||
+    method === 'Network.loadingFinished' ||
+    method === 'Network.loadingFailed'
+  ) {
+    recordNetworkEvent(tabId, method, params);
+    return;
+  }
+
+  if (method === 'Runtime.consoleAPICalled' || method === 'Runtime.exceptionThrown') {
+    recordConsoleEvent(tabId, method, params);
+    return;
+  }
 
   if (method === 'Page.javascriptDialogOpening' && params) {
     const dlgInfo = {

@@ -329,6 +329,81 @@ const MCP_TOOLS = [
       },
       additionalProperties: false
     }
+  },
+  {
+    name: 'chrome_live_tabs',
+    description:
+      'List all open tabs in the user signed-in Chrome browser, and optionally claim/attach to an already-open tab by tabId or URL/title substring without closing or re-logging in.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        urlContains: { type: 'string', description: 'Optional filter substring for tab URL or title' },
+        claimTabId: { type: 'integer', description: 'Optional tabId to claim/attach immediately for inspection' },
+        claimUrlContains: { type: 'string', description: 'Optional URL/title substring to find and claim an already-open tab' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'chrome_live_network',
+    description:
+      'Inspect live network requests (XHR/Fetch/etc.) on a signed-in Chrome tab via CDP Network domain. Supports listing captured + historical performance requests, reloading to capture all startup APIs, filtering by URL, and reading full response bodies by requestId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'get', 'clear'], description: 'list (default), get (read response body by requestId), or clear' },
+        tabId: { type: 'integer', description: 'Optional target tabId' },
+        urlContains: { type: 'string', description: 'Optional URL/title substring to auto-claim and inspect an open tab' },
+        requestId: { type: 'string', description: 'Required when action=get' },
+        reload: { type: 'boolean', description: 'Reload page after attaching Network domain to capture all startup API requests with bodies' },
+        ignoreCache: { type: 'boolean', description: 'Bypass cache when reload=true' },
+        waitMs: { type: 'integer', description: 'Extra settle wait in ms after reload (default 1800)' },
+        filter: { type: 'string', description: 'Filter requests by URL/method/status substring' },
+        resourceTypes: { type: 'array', items: { type: 'string' }, description: 'Resource types to include (e.g. ["XHR","Fetch"] or ["all"])' },
+        includeHistory: { type: 'boolean', description: 'Merge performance.getEntriesByType("resource") history (default true)' },
+        limit: { type: 'integer', description: 'Max requests to return (default 60)' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'chrome_live_console',
+    description: 'Read or clear browser console messages and uncaught exceptions captured from a signed-in Chrome tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'clear'], description: 'list (default) or clear' },
+        tabId: { type: 'integer', description: 'Optional target tabId' },
+        levels: { type: 'array', items: { type: 'string' }, description: 'Filter by log levels (log, warning, error, exception)' },
+        contains: { type: 'string', description: 'Filter messages by substring' },
+        limit: { type: 'integer', description: 'Max messages to return (default 50)' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'chrome_live_performance',
+    description: 'Inspect page loading performance (TTFB, FCP, DOMContentLoaded, Load, JS heap metrics, and slowest resources) on a signed-in Chrome tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'integer', description: 'Optional target tabId' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'chrome_live_eval',
+    description: 'Evaluate a JavaScript debugging expression in a signed-in Chrome tab and return its serialized value.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        expression: { type: 'string', description: 'JavaScript expression to evaluate (supports Promise/async IIFE)' },
+        tabId: { type: 'integer', description: 'Optional target tabId' }
+      },
+      required: ['expression'],
+      additionalProperties: false
+    }
   }
 ];
 
@@ -1139,6 +1214,56 @@ async function invokeTool(toolName, args, callDaemon) {
         method: 'done',
         params: {
           summary: args.summary || 'Completed',
+          tabId: args.tabId
+        }
+      });
+    case 'chrome_live_tabs':
+      return await callDaemon('POST', '/api/command', {
+        method: 'tabs_list',
+        params: {
+          urlContains: args.urlContains,
+          claimTabId: args.claimTabId,
+          claimUrlContains: args.claimUrlContains
+        }
+      });
+    case 'chrome_live_network':
+      return await callDaemon('POST', '/api/command', {
+        method: 'network',
+        params: {
+          action: args.action || 'list',
+          tabId: args.tabId,
+          urlContains: args.urlContains,
+          requestId: args.requestId,
+          reload: Boolean(args.reload),
+          ignoreCache: Boolean(args.ignoreCache),
+          waitMs: args.waitMs,
+          filter: args.filter,
+          resourceTypes: args.resourceTypes,
+          includeHistory: args.includeHistory,
+          limit: args.limit
+        }
+      });
+    case 'chrome_live_console':
+      return await callDaemon('POST', '/api/command', {
+        method: 'console',
+        params: {
+          action: args.action || 'list',
+          tabId: args.tabId,
+          levels: args.levels,
+          contains: args.contains,
+          limit: args.limit
+        }
+      });
+    case 'chrome_live_performance':
+      return await callDaemon('POST', '/api/command', {
+        method: 'performance',
+        params: { tabId: args.tabId }
+      });
+    case 'chrome_live_eval':
+      return await callDaemon('POST', '/api/command', {
+        method: 'eval',
+        params: {
+          expression: args.expression,
           tabId: args.tabId
         }
       });
