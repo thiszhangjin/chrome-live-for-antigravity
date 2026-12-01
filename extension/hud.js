@@ -1696,6 +1696,17 @@
       }
 
       const isLockedWorking = this._state.mode === 'working';
+      // Codex-style persistent cursor: stay visible for the entire takeover duration
+      if (!this._cursorPlaced) {
+        const initX = Math.max(80, Math.round(window.innerWidth * 0.38));
+        const initY = Math.max(80, Math.round(window.innerHeight * 0.34));
+        this.cursorEl.dataset.instant = 'true';
+        this.cursorEl.style.transform = `translate3d(${initX}px, ${initY}px, 0)`;
+        void this.cursorEl.offsetWidth;
+        this.cursorEl.dataset.instant = 'false';
+        this._cursorPlaced = true;
+      }
+      this.cursorEl.dataset.visible = 'true';
       const isPaused = this._state.mode === 'paused';
       this.shieldEl.dataset.locked = String(isLockedWorking);
       if (!isLockedWorking) {
@@ -1828,10 +1839,7 @@
       }
 
       if (this._cursorIdleTimer) clearTimeout(this._cursorIdleTimer);
-      this._cursorIdleTimer = setTimeout(() => {
-        this._cursorIdleTimer = null;
-        this.cursorEl.dataset.visible = 'false';
-      }, 2200);
+      this._cursorIdleTimer = null;
 
       return { ok: true };
     }

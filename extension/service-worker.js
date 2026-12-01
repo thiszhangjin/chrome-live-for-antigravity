@@ -7,7 +7,7 @@ const SESSION_STATE_KEY = 'chromeLive.sessionState';
 const SESSION_LOADED_BUNDLE_KEY = 'chromeLive.sessionBundleHash';
 const STORAGE_BUNDLE_RELOAD_KEY = 'chromeLive.bundleReloadMeta';
 const BUNDLE_RELOAD_COOLDOWN_MS = 15000;
-const CDP_IDLE_DETACH_MS = 8000;
+const CDP_IDLE_DETACH_MS = 45000;
 const KEEPALIVE_ALARM = 'chrome-live-keepalive';
 const debugTelemetryByTab = new Map();
 
@@ -5434,6 +5434,31 @@ async function executeBridgeRpc(method, params, rpcMeta = {}) {
               }
             }
             if (!el && fuzzyMatch) el = fuzzyMatch;
+          }
+          if (!el && typeof tgt === 'string' && tgt.trim()) {
+            const needle = tgt.trim().toLowerCase();
+            let exactHit = null;
+            let partialHit = null;
+            const candidates = collectDeep(document, 'li, a, button, [role], span, div, p, label');
+            for (const item of candidates) {
+              if (!item || isClickSkipped(item, document)) continue;
+              if (item.children && item.children.length > 3) continue;
+              const r = item.getBoundingClientRect ? item.getBoundingClientRect() : null;
+              if (!r || r.width < 4 || r.height < 4) continue;
+              const txt = String(item.innerText || item.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+              if (!txt || txt.length > 80) continue;
+              if (txt === needle) {
+                exactHit = item.closest?.('button, a, li, [role="menuitem"], [role="button"], [role="tab"]') || item;
+                break;
+              }
+              if (!partialHit && needle.length >= 2 && txt.includes(needle)) {
+                const cs = window.getComputedStyle ? window.getComputedStyle(item) : null;
+                if (cs && cs.cursor === 'pointer') {
+                  partialHit = item;
+                }
+              }
+            }
+            el = exactHit || partialHit;
           }
         }
         if (!el) return { ok: false, error: `Element not found for target: ${tgt}` };
