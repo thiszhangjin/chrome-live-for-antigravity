@@ -7,7 +7,7 @@ const SESSION_STATE_KEY = 'chromeLive.sessionState';
 const SESSION_LOADED_BUNDLE_KEY = 'chromeLive.sessionBundleHash';
 const STORAGE_BUNDLE_RELOAD_KEY = 'chromeLive.bundleReloadMeta';
 const BUNDLE_RELOAD_COOLDOWN_MS = 15000;
-const CDP_IDLE_DETACH_MS = 45000;
+const CDP_IDLE_DETACH_MS = 20000;
 const KEEPALIVE_ALARM = 'chrome-live-keepalive';
 const debugTelemetryByTab = new Map();
 
@@ -1757,11 +1757,9 @@ async function verifyEntryStillControllable(entry) {
 function resetCdpIdleTimer(entry) {
   if (entry.idleTimer) clearTimeout(entry.idleTimer);
   entry.idleTimer = setTimeout(() => {
-    if (entry.substate === 'shared') {
-      detachManagedTab(entry.tabId, 'Idle auto-release').catch(() => {});
-    } else {
+    detachManagedTab(entry.tabId, 'Idle auto-release').catch(() => {
       stopCdpForTab(entry.tabId).catch(() => {});
-    }
+    });
   }, CDP_IDLE_DETACH_MS);
 }
 
@@ -1789,26 +1787,7 @@ async function ensureCdpForTab(tabId, entry) {
     })
     .catch(() => {});
   await chrome.debugger.sendCommand({ tabId }, 'Runtime.enable').catch(() => {});
-  if (!isEntryLiveForCdp(tabId, entry)) {
-    await stopCdpForTab(tabId, entry);
-    throw new Error('Tab automation was paused or released before screencast start');
-  }
-  await chrome.debugger
-    .sendCommand({ tabId }, 'Page.startScreencast', {
-      format: 'jpeg',
-      quality: 68,
-      maxWidth: 1280,
-      maxHeight: 900,
-      everyNthFrame: 2
-    })
-    .then(() => {
-      if (isEntryLiveForCdp(tabId, entry)) {
-        entry.screencastActive = true;
-      } else {
-        stopCdpForTab(tabId, entry).catch(() => {});
-      }
-    })
-    .catch(() => {});
+  // Skip continuous Page.startScreencast by default for Codex-like low latency & zero idle CPU overhead.
 }
 
 async function stopCdpForTab(tabId, entryOverride = null) {
@@ -2298,7 +2277,7 @@ async function shareTab(tab, toggleIfAlreadyShared = false) {
   });
   pushLocalAudit('share_tab', { tabId: tab.id, url: tab.url });
   notifyPanelAndDaemon();
-  await captureQuickFrame(tab.id, entry);
+  captureQuickFrame(tab.id, entry).catch(() => {});
 }
 
 async function placeInBackgroundTabGroup(
